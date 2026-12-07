@@ -2530,6 +2530,19 @@
     .closet-price-range { position: absolute; height: 100%; border-radius: inherit; background: var(--accent); }
     .closet-price-dot { position: absolute; top: -4px; width: 17px; height: 17px; border-radius: 50%; background: var(--closet-red); transform: translateX(-50%); border: 2px solid var(--surface); }
     .closet-disclaimer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 28px; }
+    .closet-outfit-btn { width: 100%; min-height: 46px; border: 1px solid var(--text); border-radius: 12px; background: transparent; color: var(--text); font: inherit; font-weight: 700; cursor: pointer; }
+    .closet-outfit-btn:disabled { opacity: .5; cursor: wait; }
+    .closet-looks { display: grid; gap: 14px; margin-top: 14px; }
+    .closet-look { padding: 16px; border-radius: 12px; background: var(--surface-soft); }
+    .closet-look h4 { margin: 0 0 4px; font-size: 16px; }
+    .closet-look .closet-look-meta { margin: 0 0 10px; font-size: 12px; color: var(--muted); }
+    .closet-look .closet-look-note { margin: 0 0 10px; font-size: 14px; }
+    .closet-look-items { margin: 0; padding: 0; list-style: none; }
+    .closet-look-items li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 0; border-top: 1px solid var(--border); font-size: 14px; }
+    .closet-look-items small { display: block; color: var(--muted); font-size: 12px; }
+    .closet-look-links { display: flex; gap: 6px; flex-shrink: 0; }
+    .closet-look-links a, .closet-look > a { padding: 4px 9px; border: 1px solid var(--border); border-radius: 8px; color: var(--text); font-size: 12px; text-decoration: none; white-space: nowrap; }
+    .closet-look > a { display: inline-block; margin-top: 10px; }
     [data-theme="dark"] .closet-panel { --closet-red: #ff919b; }
     [data-theme="dark"] .closet-error { color: #ff919b; }
     [data-theme="dark"] .closet-primary { background: var(--text); color: var(--bg, #151923); }
@@ -2805,6 +2818,7 @@
         <div class="closet-report-block"><h3>设计与搭配</h3><p id="closetDesign"></p></div>
         <div class="closet-report-block" id="closetPriceBar"></div>
         <div class="closet-report-block"><h3>适合谁</h3><p id="closetFitFor"></p></div>
+        <div class="closet-report-block"><h3>多风格穿搭推荐</h3><button type="button" class="closet-outfit-btn" id="closetOutfitBtn">围绕这件，推荐 5 种风格穿搭</button><p class="closet-error" id="closetOutfitError" role="alert"></p><div class="closet-looks" id="closetLooks"></div></div>
         <p class="closet-disclaimer">AI 生成，仅供参考</p><button type="button" class="closet-primary" id="closetReset">再查一件</button>
       </div>
     </section>
@@ -6676,7 +6690,59 @@ ${days.join("\n")}
         errorEl.textContent = error.name === "AbortError" ? "肥肥看得有点久，120 秒超时了，请再试一次。" : error instanceof SyntaxError ? "AI 返回的判决格式没读懂，请重新判一次。" : error instanceof TypeError ? "网络没连上 AI，请检查网络后重试。" : error.message || "判决失败了，请再试一次。";
       } finally { timers.forEach(window.clearTimeout); window.clearTimeout(timeout); closetState.busy = false; }
     });
+    const closetOutfitPrompt = `你是懂穿搭的造型师「肥肥」，说话直白有趣。用户给了一件${"{CAT}"}的照片，请先看清这件单品的颜色、版型、面料和气质，再围绕它搭配出 5 套风格明显不同的穿搭，要多元化，必须覆盖：通勤简约、日常休闲、甜美/温柔、街头/酷感、约会/小聚（可按这件单品的特点把其中一两个换成更适合的风格，但 5 套之间不能雷同）。每套穿搭给 3~4 件搭配单品（不含照片里这件，别重复），单品要写成能在淘宝/小红书直接搜到的常见款，query 是 4~10 个字的搜索关键词（含颜色或款式，例：米白色直筒阔腿裤），price 为人民币大致价位字符串（例：80-150）。每套还要有 xhs_query：用于在小红书搜同款穿搭灵感的关键词（含这件单品的特征和风格，例：黑色短款夹克 机车甜酷穿搭）。风格名、一句话 note（点出为什么这样搭好看，不超过 30 字）、scene 适合场合。严格只输出 JSON，不要 Markdown：{"item":"对这件单品的一句话描述","looks":[{"style":"通勤简约","scene":"上班/上课","note":"一句话","xhs_query":"关键词","items":[{"part":"下装","name":"单品名","query":"搜索关键词","price":"80-150"}]}]}`;
+    function closetLink(text, url) { const a = document.createElement("a"); a.textContent = text; a.href = url; a.target = "_blank"; a.rel = "noopener noreferrer"; return a; }
+    function closetRenderLooks(raw) {
+      const str = (v, f = "") => typeof v === "string" && v.trim() ? v.trim().slice(0, 200) : f;
+      const looks = (Array.isArray(raw?.looks) ? raw.looks : []).filter(v => v && typeof v === "object" && Array.isArray(v.items)).slice(0, 6);
+      if (!looks.length) throw new SyntaxError();
+      const box = $("#closetLooks"); box.replaceChildren();
+      if (str(raw.item)) { const p = document.createElement("p"); p.className = "closet-sub"; p.textContent = "这件：" + str(raw.item); box.append(p); }
+      for (const look of looks) {
+        const card = document.createElement("div"); card.className = "closet-look";
+        const h = document.createElement("h4"); h.textContent = str(look.style, "穿搭");
+        const meta = document.createElement("p"); meta.className = "closet-look-meta"; meta.textContent = str(look.scene);
+        const note = document.createElement("p"); note.className = "closet-look-note"; note.textContent = str(look.note);
+        const ul = document.createElement("ul"); ul.className = "closet-look-items";
+        for (const it of look.items.filter(v => v && typeof v === "object").slice(0, 5)) {
+          const name = str(it.name, "单品"), q = str(it.query, name), li = document.createElement("li");
+          const left = document.createElement("div"); left.textContent = `${str(it.part)} ${name}`.trim();
+          if (str(it.price)) { const small = document.createElement("small"); small.textContent = `约 ¥${str(it.price)}`; left.append(small); }
+          const links = document.createElement("div"); links.className = "closet-look-links";
+          links.append(closetLink("淘宝", "https://s.taobao.com/search?q=" + encodeURIComponent(q)), closetLink("小红书", "https://www.xiaohongshu.com/search_result?keyword=" + encodeURIComponent(q)));
+          li.append(left, links); ul.append(li);
+        }
+        card.append(h, meta, note, ul);
+        card.append(closetLink("看小红书同款穿搭图 →", "https://www.xiaohongshu.com/search_result?keyword=" + encodeURIComponent(str(look.xhs_query, str(look.style) + " 穿搭"))));
+        box.append(card);
+      }
+    }
+    $("#closetOutfitBtn").addEventListener("click", async () => {
+      const btn = $("#closetOutfitBtn"), err = $("#closetOutfitError"); err.textContent = "";
+      const key = (localStorage.getItem(storageKeys.closetKey) || "").trim();
+      if (!key) { err.textContent = "还没设置 Key，点右上角齿轮 → 肥肥查，粘贴 APIMart 的 Key 就能用"; return; }
+      if (!closetState.photos.length || btn.disabled) return;
+      btn.disabled = true; btn.textContent = "肥肥正在搭配……约半分钟";
+      const controller = new AbortController(); const timeout = window.setTimeout(() => controller.abort(), 120000);
+      try {
+        const response = await fetch("https://api.apimart.ai/v1/chat/completions", {
+          method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` }, signal: controller.signal,
+          body: JSON.stringify({ model: "gemini-3.5-flash-lite", stream: false, response_format: { type: "json_object" }, messages: [{ role: "system", content: closetOutfitPrompt.replace("{CAT}", closetState.category) }, { role: "user", content: [{ type: "text", text: `请围绕这件${closetState.category}推荐 5 种不同风格的穿搭。` }, ...closetState.photos.slice(0, 3).map(url => ({ type: "image_url", image_url: { url } }))] }] })
+        });
+        if (response.status === 401) throw new Error("APIMart Key 不对，去设置里检查一下再试。");
+        if (response.status === 402) throw new Error("APIMart 余额不足，充值后再来吧。");
+        if (!response.ok) throw new Error(`肥肥暂时没连上 AI（${response.status}），稍后再试。`);
+        const content = (await response.json())?.choices?.[0]?.message?.content;
+        if (typeof content !== "string") throw new SyntaxError();
+        closetRenderLooks(JSON.parse(content.replace(/^\s*```(?:json)?\s*/i, "").replace(/\s*```\s*$/, "")));
+        btn.textContent = "换一批风格再推荐";
+      } catch (error) {
+        btn.textContent = "围绕这件，推荐 5 种风格穿搭";
+        err.textContent = error.name === "AbortError" ? "肥肥搭配得有点久，超时了，请再试一次。" : error instanceof SyntaxError ? "AI 返回的格式没读懂，请重试一次。" : error instanceof TypeError ? "网络没连上 AI，请检查网络后重试。" : error.message || "推荐失败了，请再试一次。";
+      } finally { window.clearTimeout(timeout); btn.disabled = false; }
+    });
     $("#closetReset").addEventListener("click", () => {
+      $("#closetLooks").replaceChildren(); $("#closetOutfitError").textContent = ""; $("#closetOutfitBtn").textContent = "围绕这件，推荐 5 种风格穿搭";
       closetState.photos = []; closetState.report = null; closetState.photo = 0; closetState.price = null; closetState.category = "上衣";
       $("#closetPrice").value = ""; $("#closetPhotoInput").value = ""; $("#closetError").textContent = $("#closetUploadError").textContent = "";
       $("#closetReportPhoto").removeAttribute("src"); $("#closetMarks").replaceChildren(); $("#closetIssues").replaceChildren();
